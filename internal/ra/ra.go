@@ -113,6 +113,7 @@ func Current(nodeDir string) (ui.Area, error) {
 			SysopAccess: sysopAccess(user, rec),
 			Node:        nodeDir,
 			Sys:         sysDir,
+			Users:       userFile(root),
 		}, nil
 	}
 	return ui.Area{}, fmt.Errorf("message area %d is not a JAM area in MESSAGES.RA", areaNum)
@@ -340,6 +341,21 @@ func areaKind(typ byte) jam.AreaKind {
 	default:
 		return jam.AreaLocal
 	}
+}
+
+// userFile is USERS.BBS under the message base path, where EleBBS looks up
+// local recipients.
+func userFile(root string) string {
+	for _, name := range []string{"USERS.BBS", "users.bbs"} {
+		path := joinBase(root, name)
+		if path != "" && fileExists(path) {
+			return path
+		}
+	}
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "users.bbs")
 }
 
 func joinBase(root, jam string) string {

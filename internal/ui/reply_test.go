@@ -66,6 +66,89 @@ func TestFromNameUsesAreaHandleSetting(t *testing.T) {
 	}
 }
 
+func TestLocalRecipient(t *testing.T) {
+	if got := capitalizeName("martin kazmaier"); got != "Martin Kazmaier" {
+		t.Fatal(got)
+	}
+	if got := capitalizeName("mcDonald"); got != "McDonald" {
+		t.Fatal(got)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "users.bbs")
+	rec := make([]byte, userRec)
+	putUser(rec, userNameAt, "Martin Kazmaier")
+	putUser(rec, userHandAt, "Marty")
+	gone := make([]byte, userRec)
+	putUser(gone, userNameAt, "Gone User")
+	gone[userAttrAt] = 1
+	if err := os.WriteFile(path, append(rec, gone...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := knownUser(path, "martin kazmaier"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := knownUser(path, "MARTY"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := knownUser(path, "Gone User"); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := knownUser(path, "Nobody"); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+
+	a := &App{
+		areas:    []Area{{Kind: jam.AreaLocal, Users: path}},
+		replyTo:  "martin kazmaier",
+		replySub: "Hi",
+	}
+	if msg := a.replyOK(); msg != "" || a.replyTo != "Martin Kazmaier" {
+		t.Fatalf("%q to %q", msg, a.replyTo)
+	}
+	a.replyTo = "all users"
+	if msg := a.replyOK(); msg != "" || a.replyTo != "All" {
+		t.Fatalf("all %q to %q", msg, a.replyTo)
+	}
+	a.replyTo = "nobody"
+	if msg := a.replyOK(); msg == "" {
+		t.Fatal("unknown user accepted")
+	}
+}
+
+func putUser(rec []byte, at int, name string) {
+	rec[at] = byte(len(name))
+	copy(rec[at+1:], name)
+}
+
+func TestAllIsReplaced(t *testing.T) {
+	var buf bytes.Buffer
+	a := &App{
+		scr:        &Screen{w: &buf},
+		user:       door32.Drop{Emulation: door32.EmuANSI, Started: time.Now()},
+		areas:      []Area{{Name: "General", Kind: jam.AreaLocal}},
+		mode:       modeReply,
+		replyTo:    "All",
+		replyFld:   0,
+		replyEdit:  true,
+		replyBuf:   "All",
+		replyFresh: true,
+	}
+	if got := a.fieldText(0); !strings.HasPrefix(got, "_All") {
+		t.Fatalf("cursor %q", got)
+	}
+	a.onEdit(Event{Kind: KindByte, Ch: 'm'})
+	if a.replyBuf != "M" || a.replyFresh {
+		t.Fatalf("buf %q fresh %v", a.replyBuf, a.replyFresh)
+	}
+
+	a.replyBuf = "Martin Kazmaier"
+	a.replyFresh = a.freshTo()
+	a.onEdit(Event{Kind: KindByte, Ch: 's'})
+	if a.replyBuf != "S" {
+		t.Fatalf("name %q", a.replyBuf)
+	}
+}
+
 func TestEditorCommand(t *testing.T) {
 	got, err := editorArgs(`c:\bbs\editor.exe`, "1", "38400", "45", "60")
 	if err != nil || got != `c:\bbs\editor.exe 1 38400 45 60` {

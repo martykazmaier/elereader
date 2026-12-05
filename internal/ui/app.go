@@ -44,6 +44,7 @@ type Area struct {
 	SysopAccess bool
 	Node        string
 	Sys         string
+	Users       string
 	Fetch       string
 }
 
@@ -70,6 +71,7 @@ type App struct {
 	replyEdit   bool
 	replyBuf    string
 	replyHold   string
+	replyFresh  bool
 	replyNote   string
 	replyAddr   string
 	replyFrom   int

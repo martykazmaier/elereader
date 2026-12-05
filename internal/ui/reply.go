@@ -3,10 +3,12 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"elereader/internal/jam"
 )
@@ -134,6 +136,7 @@ func (a *App) openComposer() {
 	a.replyEdit = true
 	a.replyBuf = a.fieldValue(0)
 	a.replyHold = a.replyBuf
+	a.replyFresh = a.freshTo()
 	a.mode = modeReply
 	a.paintAll()
 }
@@ -154,6 +157,7 @@ func (a *App) onReply(ev Event) bool {
 			a.replyEdit = true
 			a.replyHold = a.fieldValue(a.replyFld)
 			a.replyBuf = a.replyHold
+			a.replyFresh = a.freshTo()
 			a.paintReply()
 		}
 	case KindEsc:
@@ -201,6 +205,12 @@ func (a *App) onEdit(ev Event) bool {
 		a.leaveComposer()
 	case KindByte:
 		if ev.Ch == 8 || ev.Ch == 127 {
+			if a.replyFresh {
+				a.replyBuf = ""
+				a.replyFresh = false
+				a.paintReply()
+				return false
+			}
 			if len(a.replyBuf) > 0 {
 				a.replyBuf = a.replyBuf[:len(a.replyBuf)-1]
 				a.paintReply()
@@ -208,7 +218,14 @@ func (a *App) onEdit(ev Event) bool {
 			return false
 		}
 		if ev.Ch >= 32 && len(a.replyBuf) < 70 {
+			if a.replyFresh {
+				a.replyBuf = ""
+				a.replyFresh = false
+			}
 			a.replyBuf += string(ev.Ch)
+			if a.replyFld == 0 && a.kind() == jam.AreaLocal {
+				a.replyBuf = capitalizeName(a.replyBuf)
+			}
 			a.paintReply()
 		}
 	}
@@ -217,7 +234,7 @@ func (a *App) onEdit(ev Event) bool {
 
 func (a *App) askUpload() {
 	a.replyEdit = false
-	if msg := validateReply(a.kind(), a.replyTo, a.replySub, a.replyAddr); msg != "" {
+	if msg := a.replyOK(); msg != "" {
 		a.focusInvalid(msg)
 		return
 	}
@@ -262,7 +279,7 @@ func (a *App) onUpAsk(ev Event) bool {
 
 func (a *App) writeMessage() {
 	a.replyEdit = false
-	if msg := validateReply(a.kind(), a.replyTo, a.replySub, a.replyAddr); msg != "" {
+	if msg := a.replyOK(); msg != "" {
 		a.focusInvalid(msg)
 		return
 	}
@@ -305,6 +322,9 @@ func (a *App) storeField(n int, val string) {
 	switch n {
 	case 0:
 		a.replyTo = val
+		if a.kind() == jam.AreaLocal {
+			a.replyTo = capitalizeName(a.replyTo)
+		}
 	case 1:
 		a.replySub = val
 	case 3:
@@ -347,7 +367,14 @@ func (a *App) beginFieldEdit() {
 	a.replyEdit = true
 	a.replyBuf = a.fieldValue(a.replyFld)
 	a.replyHold = a.replyBuf
+	a.replyFresh = a.freshTo()
 	a.paintReply()
+}
+
+// freshTo is a To field that already holds a name. The cursor starts on
+// the first character and the next key replaces that name.
+func (a *App) freshTo() bool {
+	return a.replyFld == 0 && strings.TrimSpace(a.replyBuf) != ""
 }
 
 func (a *App) focusInvalid(msg string) {
@@ -364,7 +391,7 @@ func (a *App) focusInvalid(msg string) {
 }
 
 func (a *App) sendReply() {
-	if msg := validateReply(a.kind(), a.replyTo, a.replySub, a.replyAddr); msg != "" {
+	if msg := a.replyOK(); msg != "" {
 		a.replyNote = msg
 		a.paintReply()
 		return
@@ -526,6 +553,9 @@ func (a *App) fieldColor(n int) string {
 func (a *App) fieldText(n int) string {
 	if a.replyEdit && a.replyFld == n {
 		s := a.replyBuf
+		if a.replyFresh {
+			return "_" + s
+		}
 		if len(s) < 60 {
 			s += "_"
 		}
@@ -756,6 +786,8 @@ func postHint(kind jam.AreaKind) string {
 		return "Enter To, Subject, and the netmail address. The editor opens and the message is saved."
 	case jam.AreaEmail:
 		return "To is an internet address. The editor opens and the message is saved."
+	case jam.AreaLocal:
+		return "To is All or a user name. The editor opens and the message is saved."
 	default:
 		return "Enter To and Subject. The editor opens and the message is saved."
 	}
@@ -770,8 +802,34 @@ func replyHint(kind jam.AreaKind) string {
 	case jam.AreaEcho:
 		return "To can be All or a name. The editor opens and the message is saved."
 	default:
-		return "To can be All or a user. The editor opens and the message is saved."
+		return "To is All or a user name. The editor opens and the message is saved."
 	}
+}
+
+// replyOK checks a local recipient against USERS.BBS. All is accepted and
+// stored as All. Any other name must be a user name or handle in that file.
+func (a *App) replyOK() string {
+	if a.kind() == jam.AreaLocal {
+		if isAll(a.replyTo) {
+			a.replyTo = "All"
+		} else {
+			a.replyTo = capitalizeName(strings.TrimSpace(a.replyTo))
+		}
+	}
+	if msg := validateReply(a.kind(), a.replyTo, a.replySub, a.replyAddr); msg != "" {
+		return msg
+	}
+	if a.kind() != jam.AreaLocal || isAll(a.replyTo) {
+		return ""
+	}
+	ok, err := knownUser(a.current().Users, a.replyTo)
+	if err != nil {
+		return "USERS.BBS could not be read."
+	}
+	if !ok {
+		return "To must be All or a name in the user list."
+	}
+	return ""
 }
 
 func validateReply(kind jam.AreaKind, to, subject, addr string) string {
@@ -839,6 +897,98 @@ func replyPrivate(kind jam.AreaKind, to string) bool {
 func isAll(to string) bool {
 	s := strings.ToLower(strings.TrimSpace(to))
 	return s == "all" || s == "all users"
+}
+
+// capitalizeName follows EleBBS: a letter is upper case at the start and
+// after a space, hyphen, period, or comma, and lower case otherwise. The
+// letter after Mc or Mac keeps the case that was typed.
+func capitalizeName(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i, r := range s {
+		prev := ' '
+		if i > 0 {
+			prev = rune(s[i-1])
+		}
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			if prev == ' ' || prev == '-' || prev == '.' || prev == ',' {
+				r = unicode.ToUpper(r)
+			} else if keepMc(s[:i]) {
+				// typed case stays
+			} else {
+				r = unicode.ToLower(r)
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func keepMc(before string) bool {
+	if before == "" {
+		return false
+	}
+	last := before[len(before)-1]
+	if last != 'c' && last != 'C' {
+		return false
+	}
+	tail := strings.ToUpper(before)
+	return strings.HasSuffix(tail, "MC") || strings.HasSuffix(tail, "MAC")
+}
+
+const (
+	userRec    = 1016
+	userNameAt = 0
+	userHandAt = 266
+	userAttrAt = 434
+)
+
+// knownUser reports whether name is a user name or handle in USERS.BBS.
+// Deleted users are skipped, the same as EleBBS SearchUser.
+func knownUser(path, name string) (bool, error) {
+	name = normUser(name)
+	if name == "" {
+		return false, nil
+	}
+	if path == "" {
+		return false, os.ErrNotExist
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	buf := make([]byte, userRec)
+	for {
+		_, err := io.ReadFull(f, buf)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if buf[userAttrAt]&1 != 0 {
+			continue
+		}
+		if normUser(pascalName(buf[userNameAt:userNameAt+36])) == name || normUser(pascalName(buf[userHandAt:userHandAt+36])) == name {
+			return true, nil
+		}
+	}
+}
+
+func pascalName(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+	n := int(b[0])
+	if n > len(b)-1 {
+		n = len(b) - 1
+	}
+	return string(b[1 : 1+n])
+}
+
+func normUser(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
 // quoteLines keeps the message's line breaks, including the blank lines
