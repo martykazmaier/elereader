@@ -223,7 +223,7 @@ func (a *App) onEdit(ev Event) bool {
 				a.replyFresh = false
 			}
 			a.replyBuf += string(ev.Ch)
-			if a.replyFld == 0 && a.kind() == jam.AreaLocal {
+			if a.capTo() {
 				a.replyBuf = capitalizeName(a.replyBuf)
 			}
 			a.paintReply()
@@ -322,7 +322,7 @@ func (a *App) storeField(n int, val string) {
 	switch n {
 	case 0:
 		a.replyTo = val
-		if a.kind() == jam.AreaLocal {
+		if a.capTo() {
 			a.replyTo = capitalizeName(a.replyTo)
 		}
 	case 1:
@@ -375,6 +375,12 @@ func (a *App) beginFieldEdit() {
 // the first character and the next key replaces that name.
 func (a *App) freshTo() bool {
 	return a.replyFld == 0 && strings.TrimSpace(a.replyBuf) != ""
+}
+
+// capTo capitalizes the To field as it is typed. An internet address is
+// left as entered.
+func (a *App) capTo() bool {
+	return a.replyFld == 0 && a.kind() != jam.AreaEmail
 }
 
 func (a *App) focusInvalid(msg string) {

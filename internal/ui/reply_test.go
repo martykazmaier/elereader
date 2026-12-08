@@ -147,6 +147,16 @@ func TestAllIsReplaced(t *testing.T) {
 	if a.replyBuf != "S" {
 		t.Fatalf("name %q", a.replyBuf)
 	}
+
+	a.areas[0].Kind = jam.AreaEcho
+	a.replyFresh = false
+	a.replyBuf = ""
+	for _, ch := range "martin" {
+		a.onEdit(Event{Kind: KindByte, Ch: byte(ch)})
+	}
+	if a.replyBuf != "Martin" {
+		t.Fatalf("echo %q", a.replyBuf)
+	}
 }
 
 func TestEditorCommand(t *testing.T) {
